@@ -63,9 +63,17 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
 
-const ADMIN_EMAIL = 'contacto@la-pajarita.com.mx';
+// Administradores con acceso total
+const ADMIN_EMAILS = [
+  'contacto@la-pajarita.com.mx',
+  'eduardo@la-pajarita.com.mx'
+];
+
 const GOOGLE_SHEET_CSV_URL =
   'https://docs.google.com/spreadsheets/d/1v7a6LjGNM3inrzPQYPHem-o15zxAXWupAxt06hJUTQ0/gviz/tq?tqx=out:csv&gid=465139852';
+
+// PEGA AQUÍ LA URL QUE COPIASTE DE APPS SCRIPT (termina en /exec)
+const GOOGLE_SCRIPT_WEBHOOK_URL = 'PEGA_AQUI_TU_URL_DE_APPS_SCRIPT';
 
 const LOGO_LA_PAJARITA_URL =
   'https://drive.google.com/file/d/1t2R1e_q7-2C4_8c57j5zT7H4961uG5m0/view?usp=sharing';
@@ -373,7 +381,7 @@ export default function App() {
   const [loginError, setLoginError] = useState('');
 
   const isAdmin = useMemo(() => {
-    return user?.email?.toLowerCase() === ADMIN_EMAIL;
+    return ADMIN_EMAILS.includes(user?.email?.toLowerCase() || '');
   }, [user]);
 
   const [activeTab, setActiveTab] = useState('inventario');
@@ -825,6 +833,32 @@ export default function App() {
     setActiveTab('pedido');
   };
 
+  // Envía el pedido y el descuento de inventario a Google Sheets vía Apps Script
+  const syncOrderToGoogleSheet = async (orderPayload, accion = 'NUEVO', partidasAnteriores = []) => {
+    if (!GOOGLE_SCRIPT_WEBHOOK_URL || GOOGLE_SCRIPT_WEBHOOK_URL.includes('PEGA_AQUI')) {
+      return;
+    }
+    try {
+      await fetch(GOOGLE_SCRIPT_WEBHOOK_URL, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accion,
+          folio: orderPayload.folio,
+          fecha: orderPayload.fecha,
+          cliente: orderPayload.cliente,
+          ejecutivo: orderPayload.ejecutivo,
+          comentarios: orderPayload.comentarios,
+          partidas: orderPayload.partidas,
+          partidasAnteriores
+        })
+      });
+    } catch (err) {
+      console.error('Error actualizando Google Sheet:', err);
+    }
+  };
+
   const handleConfirmOrder = async () => {
     if (!ordClientId && !editingOrderId) {
       alert('Por favor selecciona un Cliente / Distribuidor.');
@@ -903,7 +937,7 @@ export default function App() {
       alert(`Pedido #${ordFolio} registrado y descontado de inventario.`);
     }
 
-    // Descontar stock nuevo
+    // Descontar stock nuevo en Firebase
     for (const p of partidas) {
       const invItem = inventory.find((i) => i.sku === p.sku);
       if (invItem && p.tipo === 'Cajas') {
@@ -918,6 +952,13 @@ export default function App() {
         });
       }
     }
+
+    // Enviar descuento de inventario + registro de pedido a Google Sheets
+    await syncOrderToGoogleSheet(
+      payload,
+      editingOrderId ? 'EDICION' : 'NUEVO',
+      editingOrderId ? originalOrderPartidas : []
+    );
 
     resetOrderForm();
   };
@@ -1245,7 +1286,7 @@ export default function App() {
         }
       `}</style>
 
-      {/* ÁREA DE IMPRESIÓN UNIFICADA (Siempre lista para evitar primera impresión vacía) */}
+      {/* ÁREA DE IMPRESIÓN UNIFICADA */}
       <div id="print-area" className="hidden print:block">
         {printMode === 'saved_quote' && selectedQuoteModal && renderUnifiedQuotePrintSheet(selectedQuoteModal)}
         {printMode === 'saved_order' &&
